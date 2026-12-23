@@ -48,7 +48,7 @@ const ICON = {'': 'M3 11l9-7 9 7M6 9.5V20h12V9.5', keyword: 'M11 4a7 7 0 1 0 0 1
 function nav(cur) {
   $('#nav').innerHTML = `<a class="brand" href="#/" aria-label="ExKey リサーチ ホーム"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#bfe8d6"/><path d="M8 23v-7M14 23V9M20 23v-9" stroke="#0b2a23" stroke-width="3.6" stroke-linecap="round"/><circle cx="24.5" cy="8.5" r="2.8" fill="#ff6a45"/></svg><span>ExKey リサーチ</span></a>
     <button class="find" id="find">すぐ調べる <kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>` + NAV.map(([p, n]) => { const on = cur === p || (cur === 'proposal' && p === 'proposals'); return `<a class="item ${on ? 'on' : ''}" ${on ? 'aria-current="page"' : ''} href="#/${p}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[p]}"/></svg>${n}</a>`; }).join('') +
-    `<div class="foot">${me?.name ? esc(me.name) + ' <button class="btn mini" id="out">ログアウト</button>' : 'このMacだけで動作中'}</div>`;
+    `<div class="foot">${me?.name ? esc(me.name) + ' <button class="btn mini" id="out">ログアウト</button>' : window.DEMO ? '見本データの公開版' : 'このMacだけで動作中'}</div>`;
   $('#find').onclick = openFind;
   $('#out')?.addEventListener('click', async () => { await api('logout', {}); location.reload(); });
 }
