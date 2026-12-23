@@ -327,7 +327,7 @@ class H(BaseHTTPRequestHandler):
             auth.logout(cookie)
             return self.send(200, {"ok": True})
         admin = me["role"] == "admin"
-        if not admin and path in ("user", "users", "user/approve", "user/delete", "dfs", "aikey", "google/client", "google/start", "google/callback", "google/disconnect", "google/allowed"):
+        if not admin and path in ("user", "users", "user/approve", "user/delete", "dfs", "dfs/paid", "aikey", "google/client", "google/start", "google/callback", "google/disconnect", "google/allowed"):
             return self.send(403, {"error": "管理者だけができる操作です"})
         if r == ("GET", "users"):
             return self.send(200, {"items": auth.users(), "me": me.get("id")})
@@ -340,13 +340,16 @@ class H(BaseHTTPRequestHandler):
             auth.remove(int(p["id"]))
             return self.send(200, {"ok": True})
         if r == ("GET", "connections"):
-            return self.send(200, {"dfs": bool(C.get("dfs")), "client": bool(C.get("google_client")), "google": bool(C.get("google_token")), "aikey": bool(ai.key()),
+            return self.send(200, {"dfs": bool(C.get("dfs")), "usage": C.usage(), "client": bool(C.get("google_client")), "google": bool(C.get("google_token")), "aikey": bool(ai.key()),
                                    "local": self.local(), "redirect": f"http://localhost:{PORT}/api/google/callback"})
         if r == ("POST", "aikey"):
             k = (p.get("key") or "").strip()
             if k and not re.fullmatch(r"sk-ant-[\w-]{20,}", k):
                 raise S.SourceError("Claude APIのキー（sk-ant- で始まるもの）を入れてください")
             C.put("ai_key", k or None)
+            return self.send(200, {"ok": True})
+        if r == ("POST", "dfs/paid"):
+            C.put("dfs_paid", True if p.get("on") is True else None)
             return self.send(200, {"ok": True})
         if r == ("POST", "dfs"):
             C.put("dfs", None) if p.get("clear") else C.set_dfs(p.get("login"), p.get("password"))
@@ -376,7 +379,7 @@ class H(BaseHTTPRequestHandler):
         if r == ("GET", "own"):
             return self.send(200, C.own(*C.check(p, admin), p.get("days")))
         if r == ("GET", "traffic"):
-            return self.send(200, {"items": C.traffic(words(p.get("urls"))), "on": bool(C.get("dfs"))})
+            return self.send(200, {"items": C.traffic(words(p.get("urls"))), "on": bool(C.get("dfs")), **C.usage()})
         if r == ("POST", "traffic/fetch"):
             C.fetch_traffic(words(p.get("urls")))
             return self.send(200, {"ok": True})

@@ -13,7 +13,8 @@ from sources import SourceError, clean_domain
 
 SCOPES = ["https://www.googleapis.com/auth/analytics.readonly", "https://www.googleapis.com/auth/webmasters.readonly"]
 DFS = "https://api.dataforseo.com/v3/dataforseo_labs/google/domain_rank_overview/live"
-DAILY_LIMIT = 100  # 流入推定は1サイトごとに費用がかかるため、1日の上限を決める
+DAILY_LIMIT = 100
+FREE_USD, ONE_USD = 1.0, 0.0122  # 新規登録で付く無料枠と、1サイトあたりの目安。無料枠だけで使う設定なら、超える前に止める
 
 
 def get(key, default=None):
@@ -41,6 +42,11 @@ def set_dfs(login, password):
     put("dfs", {"login": login, "password": password})
 
 
+def usage():
+    used = get("dfs_usd") or 0
+    return {"free": not get("dfs_paid"), "left": max(0, int((FREE_USD - used) / ONE_USD + 1e-9))}
+
+
 def _dfs(domain):
     c = get("dfs")
     if not c:
@@ -56,6 +62,7 @@ def _dfs(domain):
         t = (d.get("tasks") or [{}])[0]
     except ValueError:
         raise SourceError("流入の推定データを取れませんでした")
+    put("dfs_usd", round((get("dfs_usd") or 0) + float(d.get("cost") or ONE_USD), 5))  # 実際にかかった額を積み上げる
     code = t.get("status_code") or d.get("status_code")
     if code != 20000:
         raise SourceError("DataForSEOの残高が足りません" if code in (40200, 40210) else f"流入の推定データを取れませんでした（{code}）")
@@ -69,17 +76,20 @@ def _dfs(domain):
 
 
 def fetch_traffic(urls):
-    """ボタンを押したときだけ呼ぶ（費用がかかるため）。7日以内に取ったものは使い回す。"""
+    """ボタンを押したときだけ呼ぶ（費用がかかるため）。30日以内に取ったものは使い回す。"""
     out = []
     for d in dict.fromkeys(bare(u) for u in urls):
         row = db.q1("SELECT at FROM traffic_auto WHERE domain=?", (d,))
-        if row and row["at"] > (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d %H:%M"):
+        if row and row["at"] > (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M"):
             continue
         day = date.today().isoformat()
         used = get("dfs_used") or {}
         used = used.get("n", 0) if used.get("day") == day else 0
         if used >= DAILY_LIMIT:
             raise SourceError(f"今日の取得上限（{DAILY_LIMIT}サイト）に達しました。明日お試しください")
+        u = usage()
+        if u["free"] and u["left"] < 1:
+            raise SourceError("無料枠を使い切ったため止めました。無料の調査ページで見た数字は、下の欄に記録できます")
         v = _dfs(d)
         put("dfs_used", {"day": day, "n": used + 1})
         db.ex("INSERT OR REPLACE INTO traffic_auto(domain,body,at) VALUES(?,?,?)", (d, json.dumps(v), db.now()))

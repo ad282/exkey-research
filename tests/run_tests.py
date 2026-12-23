@@ -81,7 +81,7 @@ call("/api/user/approve", {"id": mid}, jar=ADM)
 c = call("/api/login", M)[2]["Set-Cookie"].split(";")[0]
 ok("承認後は一般社員として使える", call("/api/me", jar=c)[1]["user"]["role"] == "member" and call("/api/home", jar=c)[0] == 200)
 ok("管理者の操作は社員には不可", all(call("/api/" + x, {"id": mid}, jar=c)[0] == 403 for x in ("user", "user/approve", "user/delete", "dfs", "aikey", "google/client", "google/start", "google/allowed", "google/disconnect")) and call("/api/users", jar=c)[0] == 403)
-ok("接続情報は画面に返さない", set(call("/api/connections", jar=c)[1]) == {"dfs", "client", "google", "aikey", "local", "redirect"})
+ok("接続情報は画面に返さない", set(call("/api/connections", jar=c)[1]) == {"dfs", "usage", "client", "google", "aikey", "local", "redirect"})
 call("/api/analysis", dict(Q, view="総合"), jar=c)
 a = wait(lambda: call(G, jar=c)[1]["items"][-1])
 ok("個人のAI契約は社員に使い回さない", a["status"] == "error" and "依頼文" in a["error"] and a["prompt"] and call(G, jar=c)[1]["ai_note"] and not call(G, jar=ADM)[1]["ai_note"])
@@ -100,7 +100,7 @@ def post(url, json=None, **k):
     hits.append(url)
     if "dataforseo" in url:
         t = json[0]["target"]
-        return R({"tasks": [{"status_code": 20000, "result": [{"items": [] if t == "none.jp" else [{"metrics": {"organic": {"etv": 1234.5, "count": 88}, "paid": {"etv": 0, "count": 0, "estimated_paid_traffic_cost": 0}}}]}]}]})
+        return R({"cost": 0.0121, "tasks": [{"status_code": 20000, "result": [{"items": [] if t == "none.jp" else [{"metrics": {"organic": {"etv": 1234.5, "count": 88}, "paid": {"etv": 0, "count": 0, "estimated_paid_traffic_cost": 0}}}]}]}]})
     if "oauth2" in url: return R({"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": " ".join(C.SCOPES)})
     v = lambda *n: [{"value": str(x)} for x in n]
     row = lambda name, *n: {"dimensionValues": v(name), "metricValues": v(*n)}
@@ -118,6 +118,12 @@ call("/api/dfs", {"login": "l", "password": "p"}, jar=ADM)
 call("/api/traffic/fetch", {"urls": "www.a.jp,none.jp"}, jar=c); call("/api/traffic/fetch", {"urls": "a.jp"}, jar=c)
 t = call(T, jar=c)[1]["items"]
 ok("流入の推定（0とデータなしを区別・二重課金なし）", t[0]["auto"]["organic"] == 1234 and t[0]["auto"]["paid"] == 0 and t[1]["auto"]["organic"] is None and len(hits) == 2)
+C.put("dfs_usd", 0.995)
+r = call("/api/traffic/fetch", {"urls": "new.jp"}, jar=c)
+ok("無料枠を超える前に止まる", r[0] == 400 and "無料枠" in r[1]["error"] and len(hits) == 2 and call("/api/dfs/paid", {"on": True}, jar=c)[0] == 403)
+call("/api/dfs/paid", {"on": True}, jar=ADM); call("/api/traffic/fetch", {"urls": "new.jp"}, jar=c)
+ok("有料でも続けるを選んだときだけ取る", len(hits) == 3)
+hits.pop()
 ok("手元の数字は出所が必須", call("/api/traffic/manual", {"domain": "a.jp", "month": "2026-12", "meta": "50"}, jar=c)[0] == 400 and call("/api/traffic/manual", {"domain": "a.jp", "source": "共有資料", "month": "2026-12", "meta": "1,500"}, jar=c)[0] == 200 and call(T, jar=c)[1]["items"][0]["manual"]["meta"] == 1500)
 ok("AIの材料に出所つきで入る", "実測ではない" in json.dumps(C.traffic_material("a.jp"), ensure_ascii=False) and C.traffic_material("x.jp") == "未取得")
 ok("違うJSONは断る", call("/api/google/client", {"json": "{}"}, jar=ADM)[0] == 400)
