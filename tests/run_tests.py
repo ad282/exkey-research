@@ -79,11 +79,17 @@ mid = [u["id"] for u in us if u["login"] == "m@exkey.jp"][0]
 call("/api/user/approve", {"id": mid}, jar=ADM)
 c = call("/api/login", M)[2]["Set-Cookie"].split(";")[0]
 ok("承認後は一般社員として使える", call("/api/me", jar=c)[1]["user"]["role"] == "member" and call("/api/home", jar=c)[0] == 200)
-ok("管理者の操作は社員には不可", all(call("/api/" + x, {"id": mid}, jar=c)[0] == 403 for x in ("user", "user/approve", "user/delete", "dfs", "google/client", "google/start", "google/allowed", "google/disconnect")) and call("/api/users", jar=c)[0] == 403)
-ok("接続情報は画面に返さない", set(call("/api/connections", jar=c)[1]) == {"dfs", "client", "google", "local", "redirect"})
+ok("管理者の操作は社員には不可", all(call("/api/" + x, {"id": mid}, jar=c)[0] == 403 for x in ("user", "user/approve", "user/delete", "dfs", "aikey", "google/client", "google/start", "google/allowed", "google/disconnect")) and call("/api/users", jar=c)[0] == 403)
+ok("接続情報は画面に返さない", set(call("/api/connections", jar=c)[1]) == {"dfs", "client", "google", "aikey", "local", "redirect"})
 call("/api/analysis", dict(Q, view="総合"), jar=c)
 a = wait(lambda: call(G, jar=c)[1]["items"][-1])
 ok("個人のAI契約は社員に使い回さない", a["status"] == "error" and "依頼文" in a["error"] and a["prompt"] and call(G, jar=c)[1]["ai_note"] and not call(G, jar=ADM)[1]["ai_note"])
+
+K = "sk-ant-" + "x" * 30
+ok("キーの形を確かめる・画面に返さない", call("/api/aikey", {"key": "abc"}, jar=ADM)[0] == 400 and call("/api/aikey", {"key": K}, jar=ADM)[0] == 200 and K not in json.dumps(call("/api/connections", jar=ADM)[1]) and ai._env()["ANTHROPIC_API_KEY"] == K)
+call("/api/analysis", dict(Q, view="総合"), jar=c)
+ok("会社のAPIキーがあれば社員も自動", wait(lambda: call(G, jar=c)[1]["items"][-1])["status"] == "done")
+call("/api/aikey", {}, jar=ADM)
 
 class R:
     def __init__(self, d, code=200): self.d, self.status_code, self.text, self.content = d, code, json.dumps(d), b"x"

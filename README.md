@@ -30,7 +30,14 @@
 4. 管理者が「設定・データ取込」の「使う人」で承認
 
 社内ネットワークの中だけで使う（通信は暗号化されないため、インターネットに直接出さない）。
-AIの自動分析は、`ANTHROPIC_API_KEY` を設定して起動すれば全員、なければ管理者だけが使える。
+AIの自動分析は、管理者が「設定・データ取込」で会社のAPIキーを入れれば全員、なければ管理者だけが使える。
+
+## 常時起動のMac（本体）に入れる
+本体のターミナルで次を実行する（ログインすると自動で起動し、GitHubの更新は5分おきに自動で入る）。
+```bash
+git clone https://github.com/ad282/exkey-research.git ~/exkey-research && ~/exkey-research/setup_server.command
+```
+止めるときは `stop_server.command`。直すときは別のMacで直して main へ push する（テストに通らない版は入らない）。
 
 ## 外部との接続（管理者が「設定・データ取込」で行う）
 - DataForSEO：APIログイン名とパスワード

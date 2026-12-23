@@ -173,7 +173,7 @@ def page_key(kind, p):
 
 def ai_ok(me):
     """社内公開中は、個人のClaude契約を社員で使い回さない。会社のAPIキーがあれば全員、なければ管理者だけ自動。"""
-    return (not OPEN or ai.KEY or me["role"] == "admin") and ai.ready()
+    return (not OPEN or ai.key() or me["role"] == "admin") and ai.ready()
 
 
 def ai_note(me):
@@ -327,7 +327,7 @@ class H(BaseHTTPRequestHandler):
             auth.logout(cookie)
             return self.send(200, {"ok": True})
         admin = me["role"] == "admin"
-        if not admin and path in ("user", "users", "user/approve", "user/delete", "dfs", "google/client", "google/start", "google/callback", "google/disconnect", "google/allowed"):
+        if not admin and path in ("user", "users", "user/approve", "user/delete", "dfs", "aikey", "google/client", "google/start", "google/callback", "google/disconnect", "google/allowed"):
             return self.send(403, {"error": "管理者だけができる操作です"})
         if r == ("GET", "users"):
             return self.send(200, {"items": auth.users(), "me": me.get("id")})
@@ -340,8 +340,14 @@ class H(BaseHTTPRequestHandler):
             auth.remove(int(p["id"]))
             return self.send(200, {"ok": True})
         if r == ("GET", "connections"):
-            return self.send(200, {"dfs": bool(C.get("dfs")), "client": bool(C.get("google_client")), "google": bool(C.get("google_token")),
+            return self.send(200, {"dfs": bool(C.get("dfs")), "client": bool(C.get("google_client")), "google": bool(C.get("google_token")), "aikey": bool(ai.key()),
                                    "local": self.local(), "redirect": f"http://localhost:{PORT}/api/google/callback"})
+        if r == ("POST", "aikey"):
+            k = (p.get("key") or "").strip()
+            if k and not re.fullmatch(r"sk-ant-[\w-]{20,}", k):
+                raise S.SourceError("Claude APIのキー（sk-ant- で始まるもの）を入れてください")
+            C.put("ai_key", k or None)
+            return self.send(200, {"ok": True})
         if r == ("POST", "dfs"):
             C.put("dfs", None) if p.get("clear") else C.set_dfs(p.get("login"), p.get("password"))
             return self.send(200, {"ok": True})

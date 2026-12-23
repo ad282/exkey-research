@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import time
 
+import db
+
 MODEL = os.environ.get("RESEARCH_MODEL", "sonnet")
 CMD = os.environ.get("RESEARCH_CLAUDE") or shutil.which("claude") or "claude"
 
@@ -125,18 +127,24 @@ def analysis_prompt(kind, material, view, question, prev):
 
 def _env():
     # Claudeアプリの中から起動したときの設定を引き継ぐと認証が混ざるため外す
-    return {k: v for k, v in os.environ.items() if not (k.startswith(("CLAUDE", "ANTHROPIC_BASE_URL")))}
+    e = {k: v for k, v in os.environ.items() if not (k.startswith(("CLAUDE", "ANTHROPIC_")))}
+    if key():
+        e["ANTHROPIC_API_KEY"] = key()
+    return e
 
 
 _ready = {"at": 0.0, "ok": False}
 
 
-KEY = bool(os.environ.get("ANTHROPIC_API_KEY"))  # 会社のAPIキーがあれば、社員全員が自動のAI分析を使える
+def key():
+    """会社のAPIキー。あれば社員全員が自動のAI分析を使える"""
+    r = db.q1("SELECT value FROM settings WHERE key='ai_key'")
+    return json.loads(r["value"]) if r else os.environ.get("ANTHROPIC_API_KEY")
 
 
 def ready():
-    if KEY:
-        return True
+    if key():
+        return shutil.which(CMD) is not None
     if time.time() - _ready["at"] > 15:
         _ready.update(ok=_status(), at=time.time())
     return _ready["ok"]
@@ -203,6 +211,8 @@ def run(prompt, read):
         raise AIError("AIを呼び出せませんでした")
     if d.get("is_error"):
         msg = str(d.get("result") or "")
+        if key() and re.search(r"api.?key|auth|credit|billing", msg, re.I):
+            raise AIError("会社のAPIキーでAIを使えませんでした。キーと残高を確認してください")
         if re.search(r"auth|login|log in|OAuth", msg, re.I):
             raise AIError("Claude Codeのログインが切れています。ターミナルで claude auth login を実行してください")
         raise AIError("AIの利用でエラーが出ました：" + msg[:150])
