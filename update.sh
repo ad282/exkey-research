@@ -1,5 +1,6 @@
 #!/bin/zsh
 # 本体で5分おきに動く。GitHubの新しい版を取り込み、確認に通ったときだけ入れ替える（だめなら元の版に戻す）
+export PIP_DISABLE_PIP_VERSION_CHECK=1
 cd "$(dirname "$0")" || exit 1
 say() { echo "$(date '+%m-%d %H:%M') $1"; }
 git fetch -q origin main || { say "GitHubにつながりません"; exit 0; }

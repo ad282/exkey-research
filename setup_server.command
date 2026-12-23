@@ -1,6 +1,7 @@
 #!/bin/zsh
 # 常時起動のMac（本体）に入れる。2回目以降に実行しても大丈夫（設定のし直しになる）
 set -e
+export PIP_DISABLE_PIP_VERSION_CHECK=1
 cd "$(dirname "$0")"
 DIR="$(pwd)"; LABEL="${RESEARCH_LABEL:-jp.exkey.research}"; PORT="${PORT:-8870}"; AG="$HOME/Library/LaunchAgents"
 echo "== 1/3 必要な部品を入れています"

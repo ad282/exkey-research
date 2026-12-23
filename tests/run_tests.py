@@ -3,6 +3,7 @@
 import json, os, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+for k in ("RESEARCH_HOST", "ANTHROPIC_API_KEY", "RESEARCH_DOMAIN"): os.environ.pop(k, None)  # 本体の設定に左右されないようにする
 os.environ["RESEARCH_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
 os.environ["RESEARCH_CLAUDE"] = os.path.join(ROOT, "tests", "fake_claude.py")
 import ai, app, auth, db, sources as S
