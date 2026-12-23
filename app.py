@@ -17,6 +17,7 @@ import requests
 
 import ai
 import auth
+import connect as C
 import db
 import sources as S
 
@@ -136,7 +137,7 @@ def site_material(urls, chars=1500):
             "ボタンの文言": s["ctas"], "数字の訴求": s["claims"], "見つかった計測・広告タグ": s["tags"],
             "世界でのサイト規模順位": s["rank"]["rank"], "ページ数_サイトマップ": s["sitemap"]["count"] or "不明",
             "ページが多い階層": s["sitemap"]["dirs"][:8], "月別の更新ページ数": s["sitemap"]["updated"][-6:],
-            "読み取りの注意": s.get("note"), "本文の冒頭": s["text"][:chars]})
+            "流入の推定": C.traffic_material(s["url"]), "読み取りの注意": s.get("note"), "本文の冒頭": s["text"][:chars]})
     return out
 
 
@@ -153,6 +154,8 @@ def page_material(kind, p):
                 "キーワード": kw_material(words(p.get("kws")), p.get("period"), True)}
     if kind == "sites":
         return {"サイト": site_material(words(p.get("urls")), 4000)}
+    if kind == "own":
+        return C.own_material(p.get("ga"), p.get("gsc"), p.get("days"))
     d = industry(int(p.get("id") or 0))
     return {"業界": d["name"], "検索需要": kw_material(d["keywords"], "5y", True) if d["keywords"] else [],
             "サイト": [{"名前": s["name"], "世界でのサイト規模順位": s["rank"], "ページ数": s["pages"], "指名検索の強さ_最大100": s["brand"],
@@ -163,10 +166,31 @@ def page_key(kind, p):
     if kind == "keyword":
         per = p.get("period") if p.get("period") in S.PERIODS else "12m"
         return f"keyword:{per}:" + ",".join(words(p.get("kws")))
+    if kind == "own":
+        return f"own:{p.get('ga') or ''}:{p.get('gsc') or ''}:{p.get('days') or 28}"
     return "sites:" + ",".join(words(p.get("urls"))) if kind == "sites" else f"industry:{int(p.get('id') or 0)}"
 
 
-def make_analysis(aid, kind, p, view, question):
+def ai_ok(me):
+    """社内公開中は、個人のClaude契約を社員で使い回さない。会社のAPIキーがあれば全員、なければ管理者だけ自動。"""
+    return (not OPEN or ai.KEY or me["role"] == "admin") and ai.ready()
+
+
+def ai_note(me):
+    if ai_ok(me):
+        return ""
+    if OPEN and me["role"] != "admin":
+        return "自動のAI分析は、会社のAPIキーを設定すると使えます。それまでは、作った依頼文をコピーしてご自分のClaudeに貼り、答えを貼り戻してください。"
+    return "AIがまだつながっていません。このMacのターミナルで claude auth login を実行し、ログイン後に開き直してください。つながる前でも、依頼文をコピーしてClaudeに貼る使い方はできます。"
+
+
+def ask_ai(auto, prompt, read):
+    if not auto:
+        raise ai.AIError("依頼文ができました。コピーしてご自分のClaudeに貼ってください")
+    return ai.run(prompt, read)
+
+
+def make_analysis(aid, kind, p, view, question, auto=True):
     try:
         prev = []
         if question:
@@ -174,7 +198,7 @@ def make_analysis(aid, kind, p, view, question):
                 "SELECT question,result FROM analyses WHERE page=? AND status='done' AND id<? ORDER BY id DESC LIMIT 4", (page_key(kind, p), aid))][::-1]
         prompt = ai.analysis_prompt(kind, page_material(kind, p), view, question, prev)
         db.ex("UPDATE analyses SET prompt=? WHERE id=?", (prompt, aid))
-        res = ai.run(prompt, ai.parse_answer if question else ai.parse_analysis)
+        res = ask_ai(auto, prompt, ai.parse_answer if question else ai.parse_analysis)
         db.ex("UPDATE analyses SET result=?,status='done',error=NULL WHERE id=?", (json.dumps(res, ensure_ascii=False), aid))
     except (ai.AIError, S.SourceError) as e:
         db.ex("UPDATE analyses SET status='error',error=? WHERE id=?", (str(e), aid))
@@ -183,11 +207,11 @@ def make_analysis(aid, kind, p, view, question):
         db.ex("UPDATE analyses SET status='error',error='分析中に想定外のエラーが出ました' WHERE id=?", (aid,))
 
 
-def make_proposal(pid, inp):
+def make_proposal(pid, inp, auto=True):
     try:
         m = material(inp)
         db.ex("UPDATE proposals SET material=? WHERE id=?", (json.dumps(m, ensure_ascii=False), pid))
-        res = ai.run(ai.build_prompt(inp, m), ai.parse)
+        res = ask_ai(auto, ai.build_prompt(inp, m), ai.parse)
         db.ex("UPDATE proposals SET result=?,status='done',error=NULL WHERE id=?", (json.dumps(res, ensure_ascii=False), pid))
     except (ai.AIError, S.SourceError) as e:
         db.ex("UPDATE proposals SET status='error',error=? WHERE id=?", (str(e), pid))
@@ -288,18 +312,75 @@ class H(BaseHTTPRequestHandler):
                 return self.send(403, {"error": "最初の管理者は、本体のMacで作ってください"})
             return self.send(200, {"ok": True}, extra=login(auth.create_user(p.get("login"), p.get("name"), p.get("password"), "admin")))
         if r == ("POST", "login"):
-            u = auth.check(p.get("login"), p.get("password"))
+            u = auth.check(p.get("login"), p.get("password"), self.client_address[0])
             if not u:
                 return self.send(401, {"error": "IDかパスワードが違います"})
             return self.send(200, {"ok": True}, extra=login(u["id"]))
+        if r == ("POST", "signup"):
+            if not OPEN or not auth.has_users():
+                return self.send(403, {"error": "いまは登録を受け付けていません"})
+            auth.signup(p.get("login"), p.get("name"), p.get("password"))
+            return self.send(200, {"ok": True})
         if not me:
             return self.send(401, {"error": "ログインしてください"})
         if r == ("POST", "logout"):
             auth.logout(cookie)
             return self.send(200, {"ok": True})
+        admin = me["role"] == "admin"
+        if not admin and path in ("user", "users", "user/approve", "user/delete", "dfs", "google/client", "google/start", "google/callback", "google/disconnect", "google/allowed"):
+            return self.send(403, {"error": "管理者だけができる操作です"})
+        if r == ("GET", "users"):
+            return self.send(200, {"items": auth.users(), "me": me.get("id")})
+        if r == ("POST", "user/approve"):
+            auth.approve(int(p["id"]))
+            return self.send(200, {"ok": True})
+        if r == ("POST", "user/delete"):
+            if int(p["id"]) == me.get("id"):
+                raise S.SourceError("自分自身は削除できません")
+            auth.remove(int(p["id"]))
+            return self.send(200, {"ok": True})
+        if r == ("GET", "connections"):
+            return self.send(200, {"dfs": bool(C.get("dfs")), "client": bool(C.get("google_client")), "google": bool(C.get("google_token")),
+                                   "local": self.local(), "redirect": f"http://localhost:{PORT}/api/google/callback"})
+        if r == ("POST", "dfs"):
+            C.put("dfs", None) if p.get("clear") else C.set_dfs(p.get("login"), p.get("password"))
+            return self.send(200, {"ok": True})
+        if path in ("google/client", "google/start", "google/callback") and not self.local():
+            return self.send(403, {"error": "Googleの接続は、アプリを動かしているMacで行ってください"})
+        if r == ("POST", "google/client"):
+            C.set_client(p.get("json"))
+            return self.send(200, {"ok": True})
+        if r == ("POST", "google/start"):
+            return self.send(200, {"url": C.auth_url(f"http://localhost:{PORT}/api/google/callback")})
+        if r == ("GET", "google/callback"):
+            try:
+                C.callback(p.get("code"), p.get("state"))
+                to = "/#/settings?google=ok"
+            except S.SourceError as e:
+                to = "/#/settings?google=" + quote(str(e))
+            return self.send(302, b"", "text/plain", {"Location": to})
+        if r == ("POST", "google/disconnect"):
+            C.disconnect()
+            return self.send(200, {"ok": True})
+        if r == ("GET", "google/props"):
+            return self.send(200, C.props(admin) if C.get("google_token") else {"off": True})
+        if r == ("POST", "google/allowed"):
+            C.put("google_allowed", {k: [str(x) for x in p.get(k) or []] for k in ("ga", "gsc")})
+            return self.send(200, {"ok": True})
+        if r == ("GET", "own"):
+            return self.send(200, C.own(*C.check(p, admin), p.get("days")))
+        if r == ("GET", "traffic"):
+            return self.send(200, {"items": C.traffic(words(p.get("urls"))), "on": bool(C.get("dfs"))})
+        if r == ("POST", "traffic/fetch"):
+            C.fetch_traffic(words(p.get("urls")))
+            return self.send(200, {"ok": True})
+        if r == ("POST", "traffic/manual"):
+            C.save_manual(p)
+            return self.send(200, {"ok": True})
+        if r == ("POST", "traffic/manual/delete"):
+            db.ex("DELETE FROM traffic_manual WHERE domain=?", (str(p.get("domain")),))
+            return self.send(200, {"ok": True})
         if r == ("POST", "user"):
-            if me["role"] != "admin":
-                return self.send(403, {"error": "管理者だけが追加できます"})
             auth.create_user(p.get("login"), p.get("name"), p.get("password"))
             return self.send(200, {"ok": True})
 
@@ -352,7 +433,7 @@ class H(BaseHTTPRequestHandler):
             db.ex("DELETE FROM industries WHERE id=?", (int(p["id"]),))
             return self.send(200, {"ok": True})
         if r == ("GET", "proposals"):
-            return self.send(200, {"items": db.q("SELECT id,title,status,at FROM proposals ORDER BY id DESC LIMIT 100"), "ai": ai.ready()})
+            return self.send(200, {"items": db.q("SELECT id,title,status,at FROM proposals ORDER BY id DESC LIMIT 100"), "ai_note": ai_note(me)})
         if r == ("GET", "proposal"):
             return self.send(200, proposal(int(p.get("id") or 0)))
         if r == ("POST", "proposal"):
@@ -360,13 +441,13 @@ class H(BaseHTTPRequestHandler):
             if not inp["title"] or not (inp["competitors"] or inp["keywords"]):
                 raise S.SourceError("案件名と、競合URLかキーワードのどちらかを入れてください")
             pid = db.ex("INSERT INTO proposals(title,input,status,at) VALUES(?,?,'running',?)", (inp["title"], json.dumps(inp, ensure_ascii=False), db.now()))
-            threading.Thread(target=make_proposal, args=(pid, inp), daemon=True).start()
+            threading.Thread(target=make_proposal, args=(pid, inp, ai_ok(me)), daemon=True).start()
             return self.send(200, {"id": pid})
         if r == ("POST", "proposal/retry"):
             d = proposal(int(p["id"]))
             if d["status"] != "running":
                 db.ex("UPDATE proposals SET status='running',error=NULL WHERE id=?", (d["id"],))
-                threading.Thread(target=make_proposal, args=(d["id"], d["input"]), daemon=True).start()
+                threading.Thread(target=make_proposal, args=(d["id"], d["input"], ai_ok(me)), daemon=True).start()
             return self.send(200, {"ok": True})
         if r == ("POST", "proposal/paste"):
             try:
@@ -378,22 +459,24 @@ class H(BaseHTTPRequestHandler):
         if r == ("POST", "proposal/delete"):
             db.ex("DELETE FROM proposals WHERE id=?", (int(p["id"]),))
             return self.send(200, {"ok": True})
-        if path in ("analyses", "analysis") and p.get("kind") not in ("keyword", "sites", "industry"):
+        if path in ("analyses", "analysis") and p.get("kind") not in ("keyword", "sites", "industry", "own"):
             raise S.SourceError("分析の種類が正しくありません")
+        if path in ("analyses", "analysis") and p["kind"] == "own":
+            C.check(p, admin)
         if r == ("GET", "analyses"):
             rows = db.q("SELECT id,view,question,result,status,error,at,CASE WHEN status='error' THEN prompt END AS prompt FROM analyses WHERE page=? ORDER BY id", (page_key(p["kind"], p),))
             for x in rows:
                 x["result"] = json.loads(x["result"]) if x["result"] else None
-            return self.send(200, {"items": rows, "ai": ai.ready(), "views": list(ai.VIEWS)})
+            return self.send(200, {"items": rows, "ai_note": ai_note(me), "views": list(ai.VIEWS)})
         if r == ("POST", "analysis"):
             view = p.get("view") if p.get("view") in ai.VIEWS else next(iter(ai.VIEWS))
             question, key = (p.get("question") or "").strip()[:1000], page_key(p["kind"], p)
             if db.q1("SELECT id FROM analyses WHERE page=? AND status='running'", (key,)):
                 raise S.SourceError("前の分析がまだ終わっていません")
-            keep = {k: p.get(k) for k in ("kws", "period", "urls", "id")}
+            keep = {k: p.get(k) for k in ("kws", "period", "urls", "id", "ga", "gsc", "days")}
             aid = db.ex("INSERT INTO analyses(page,kind,params,view,question,status,at) VALUES(?,?,?,?,?,'running',?)",
                         (key, p["kind"], json.dumps(keep, ensure_ascii=False), view, question, db.now()))
-            threading.Thread(target=make_analysis, args=(aid, p["kind"], keep, view, question), daemon=True).start()
+            threading.Thread(target=make_analysis, args=(aid, p["kind"], keep, view, question, ai_ok(me)), daemon=True).start()
             return self.send(200, {"id": aid})
         if r == ("POST", "analysis/paste"):
             row = db.q1("SELECT question FROM analyses WHERE id=?", (int(p["id"]),)) or {}

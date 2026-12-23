@@ -18,9 +18,10 @@ function lineChart(points, names, {max, reverse, wide, fmt = num} = {}) {
   const y = v => { const t = (v-lo)/(hi-lo || 1); return reverse ? T+(H-T-B)*t : H-B-(H-T-B)*t; };
   const ticks = [0,.25,.5,.75,1].map(t => lo+(hi-lo)*t);
   const step = Math.ceil(points.length/Math.max(3, Math.floor(W/110)));
+  const days = new Date(points.at(-1).date) - new Date(points[0].date) < 100*864e5; // 短い期間は月日で出す
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(names.join('、'))}の推移">`;
   for (const t of ticks) s += `<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${L-7}" y="${y(t)+4}" text-anchor="end">${fmt(Math.round(t))}</text>`;
-  points.forEach((p,i) => { if (i%step===0) s += `<text x="${x(i)}" y="${H-7}" text-anchor="middle">${esc(p.date.slice(0,7).replace('-','/'))}</text>`; });
+  points.forEach((p,i) => { if (i%step===0) s += `<text x="${x(i)}" y="${H-7}" text-anchor="middle">${esc((days ? p.date.slice(5,10) : p.date.slice(0,7)).replace('-','/'))}</text>`; });
   names.forEach((n,k) => {
     let d = '', on = false;
     points.forEach((p,i) => { const v = p.values[k]; if (v == null) { on = false; return; } d += `${on?'L':'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; on = true; });
@@ -36,7 +37,7 @@ function lineChart(points, names, {max, reverse, wide, fmt = num} = {}) {
 function hbars(rows, unit = '') {
   // rows: [{label, value, tip}]
   const m = Math.max(...rows.map(r => r.value), 1);
-  return rows.map(r => `<div class="hb" data-tip="${esc(r.tip || `${r.label}：${num(r.value)}${unit}`)}"><span>${esc(r.label)}</span><div><b style="width:${r.value/m*100}%"></b></div><span>${num(r.value)}${unit}</span></div>`).join('');
+  return rows.map(r => `<div class="hb" data-tip="${esc(r.tip || `${r.label}：${num(r.value)}${unit}`)}"><span>${esc(r.label)}</span><div><b style="width:${r.value/m*100}%${r.value ? '' : ';display:none'}"></b></div><span>${num(r.value)}${unit}</span></div>`).join('');
 }
 
 function columns(rows, unit = '') {

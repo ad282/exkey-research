@@ -21,6 +21,10 @@ CREATE INDEX IF NOT EXISTS analyses_page ON analyses(page);
 CREATE TABLE IF NOT EXISTS volumes(keyword TEXT PRIMARY KEY, avg INTEGER, competition TEXT, bid_low REAL, bid_high REAL,
   monthly TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, pw_hash TEXT, salt TEXT, role TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS traffic_auto(domain TEXT PRIMARY KEY, body TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS traffic_manual(domain TEXT PRIMARY KEY, source TEXT, month TEXT, organic INTEGER, google INTEGER, meta INTEGER,
+  meta_ads INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER, expires REAL);
 """
 
@@ -38,7 +42,10 @@ def _conn():
 def init():
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     c = _conn()
+    os.chmod(PATH, 0o600)  # 接続情報が入るので、本人以外は読めないようにする
     c.executescript(SCHEMA)
+    if "status" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
+        c.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
     # 途中で止まった提案は「作成中」のまま残さない
     c.execute("UPDATE proposals SET status='error',error='アプリが途中で止まりました。もう一度作成してください' WHERE status='running'")
     c.execute("UPDATE analyses SET status='error',error='アプリが途中で止まりました。もう一度お試しください' WHERE status='running'")

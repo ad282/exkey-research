@@ -160,3 +160,9 @@ body{display:block}
 @media(prefers-reduced-motion:no-preference){svg .draw{stroke-dasharray:1;animation:d .9s ease-out}@keyframes d{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}}
 @media(prefers-reduced-motion:reduce){.load u{animation:none;transform:scaleY(.6)}*{transition:none!important}}
 @media print{body{display:block;background:#fff}#nav,.noprint,.tools,.jump,.seg{display:none!important}#main{max-width:none;padding:0}.card{break-inside:avoid}.scroll{max-height:none}.kpis{print-color-adjust:exact}}
+
+.tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ck{display:block;padding:5px 2px;font-size:13.5px}
+code{font-size:12.5px;background:var(--accent-soft);padding:2px 6px;border-radius:5px;word-break:break-all}
+@media(max-width:860px){.tri,.two{grid-template-columns:1fr}}

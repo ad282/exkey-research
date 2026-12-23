@@ -43,8 +43,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset?.kw) go('keyword', {kws: e.target.dataset.kw}); });
 
-const NAV = [['', 'ホーム'], ['keyword', 'キーワード分析'], ['sites', '競合分析'], ['industry', '業界分析'], ['trend', 'トレンド'], ['proposals', '提案づくり'], ['settings', '設定・データ取込']];
-const ICON = {'': 'M3 11l9-7 9 7M6 9.5V20h12V9.5', keyword: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16.2 16.2L21 21', sites: 'M4 5h7v14H4zM13 9h7v10h-7z', industry: 'M4 20V4M4 20h16M9 15h.01M13 9h.01M17 12h.01', trend: 'M3 17l6-6 4 4 8-9M15 6h6v6', proposals: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4'};
+const NAV = [['', 'ホーム'], ['keyword', 'キーワード分析'], ['sites', '競合分析'], ['industry', '業界分析'], ['trend', 'トレンド'], ['own', '自社サイト分析'], ['proposals', '提案づくり'], ['settings', '設定・データ取込']];
+const ICON = {'': 'M3 11l9-7 9 7M6 9.5V20h12V9.5', keyword: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16.2 16.2L21 21', sites: 'M4 5h7v14H4zM13 9h7v10h-7z', industry: 'M4 20V4M4 20h16M9 15h.01M13 9h.01M17 12h.01', trend: 'M3 17l6-6 4 4 8-9M15 6h6v6', own: 'M3 12h4l3-7 4 14 3-7h4', proposals: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4'};
 function nav(cur) {
   $('#nav').innerHTML = `<a class="brand" href="#/" aria-label="ExKey リサーチ ホーム"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#bfe8d6"/><path d="M8 23v-7M14 23V9M20 23v-9" stroke="#0b2a23" stroke-width="3.6" stroke-linecap="round"/><circle cx="24.5" cy="8.5" r="2.8" fill="#ff6a45"/></svg><span>ExKey リサーチ</span></a>
     <button class="find" id="find">すぐ調べる <kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>` + NAV.map(([p, n]) => { const on = cur === p || (cur === 'proposal' && p === 'proposals'); return `<a class="item ${on ? 'on' : ''}" ${on ? 'aria-current="page"' : ''} href="#/${p}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[p]}"/></svg>${n}</a>`; }).join('') +
@@ -123,7 +123,7 @@ const PAGES = {
     if (!urls.length) { $('#r').innerHTML = '<p class="empty">自社と競合のURLを入れて「比べる」を押してください</p>'; return; }
     $('#r').innerHTML = loading('各サイトの公開ページを読んでいます（10〜40秒ほど）');
     const d = await api('sites?' + new URLSearchParams({urls: urls.join(',')})); if (!ok()) return;
-    showSites(d.sites); if (d.sites.some(s => !s.error)) aiPanel('sites', {urls: urls.join(',')}, ok);
+    showSites(d.sites); trafficCard(urls, ok).catch(x => { if (ok()) $('#traffic').innerHTML = err(x.message); }); if (d.sites.some(s => !s.error)) aiPanel('sites', {urls: urls.join(',')}, ok);
   },
 
   async industry(p, ok) {
@@ -153,7 +153,7 @@ const PAGES = {
     main.innerHTML = loading('読み込んでいます');
     const d = await api('proposals'); if (!ok()) return;
     main.innerHTML = `<h1>提案づくり</h1><p class="lead">競合とキーワードを自動で調べ、3C・ターゲット・訴求・施策案の下書きをAIがまとめます。</p>
-      ${d.ai ? '' : `<p class="note">AIがまだつながっていません。このMacのターミナルで <b>claude auth login</b> を実行するとつながります。つながる前でも、調査データの収集と、依頼文をコピーしてClaudeに貼る使い方はできます。</p>`}
+      ${d.ai_note ? `<p class="note">${esc(d.ai_note)}</p>` : ''}
       <div class="grid"><form class="card form"><label>案件名<input type="text" name="title" required placeholder="例：〇〇様 蓄電池の集客提案"></label><label>商材・サービス<input type="text" name="product" placeholder="例：家庭用蓄電池の販売・施工"></label>
       <label>自社（お客様）サイトのURL<input type="text" name="own_url" placeholder="example.co.jp"></label><label>競合サイトのURL <span class="small">1行に1つ、5つまで</span><textarea name="competitors"></textarea></label>
       <label>キーワード <span class="small">カンマ区切りで5語まで</span><input type="text" name="keywords"></label><label>目的・目標<input type="text" name="goal" placeholder="例：資料請求を月50件"></label>
@@ -181,13 +181,13 @@ const PAGES = {
     const v = await api('volumes'); if (!ok()) return;
     main.innerHTML = `<h1>設定・データ取込</h1><div class="grid">
       ${card('月間検索数の取込', 'Google広告のキーワードプランナーで書き出したCSVを入れると、キーワード分析に実際の検索数が出ます', `<p class="small">いま ${num(v.count)} 語を保存中${v.at ? `（最終 ${esc(v.at)}）` : ''}</p><input type="file" id="csv" accept=".csv,.tsv,.txt" aria-label="キーワードプランナーのCSV"><ol class="plain small" style="margin-top:14px"><li>Google広告の「ツール」→「キーワードプランナー」を開く</li><li>「新しいキーワードを見つける」で語を入れる</li><li>右上の「キーワード候補をダウンロード」→「.csv」を選ぶ</li><li>そのファイルをここで選ぶ</li></ol>`)}
-      ${card('このアプリの数字について', '', `<ul class="plain"><li><b>検索の強さ</b>：選んだ語と期間の中の最大を100とした相対値です。検索回数ではありません（Googleトレンド）。</li><li><b>サイト規模の順位</b>：世界のサイトの中での順位です。訪問者数ではなく、海外や別サービスの影響も受けます（Tranco）。</li><li><b>広告タグ</b>：サイトに設置された計測タグです。いま広告を出しているとは限りません。</li><li><b>出せない数字</b>：競合の訪問者数、流入元の割合、訪問者の性別・年代・年収は無料のデータにないため表示しません。</li></ul>`)}
-      ${me && location.hostname && window.IS_OPEN && me.role === 'admin' ? card('使う人を追加', '', `<form id="uf" class="form"><label>名前<input type="text" name="name" required></label><label>ID<input type="text" name="login" required autocomplete="off"></label><label>パスワード（8文字以上）<input type="password" name="password" required minlength="8" autocomplete="new-password"></label><button class="btn main">追加する</button></form>`) : ''}</div>`;
+      ${card('このアプリの数字について', '', `<ul class="plain"><li><b>検索の強さ</b>：選んだ語と期間の中の最大を100とした相対値です。検索回数ではありません（Googleトレンド）。</li><li><b>サイト規模の順位</b>：世界のサイトの中での順位です。訪問者数ではなく、海外や別サービスの影響も受けます（Tranco）。</li><li><b>広告タグ</b>：サイトに設置された計測タグです。いま広告を出しているとは限りません。</li><li><b>出せない数字</b>：競合の訪問者の性別・年代・年収と、Meta広告からの流入の自動取得には対応していません。</li><li><b>流入の推定</b>：検索順位と検索数から計算した目安で、実測ではありません。</li></ul>`)}
+</div><div class="grid" id="more" style="margin-top:18px"></div>`;
     $('#csv').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       try { const r = await api('planner', null, await f.arrayBuffer()); toast(`${num(r.count)}語の検索数を取り込みました`); render(); } catch (x) { toast(x.message); e.target.value = ''; }
     };
-    $('#uf')?.addEventListener('submit', async e => { e.preventDefault(); try { await api('user', Object.fromEntries(new FormData(e.target))); e.target.reset(); toast('追加しました'); } catch (x) { toast(x.message); } });
+    await settingsMore(p, ok);
   },
 };
 
@@ -217,7 +217,7 @@ async function aiPanel(kind, params, ok) {
     const badge = $('#seg i'); badge.hidden = !d.items.length; badge.textContent = d.items.length;
     const busy = d.items.some(x => x.status === 'running'), last = d.items.at(-1);
     box.innerHTML = `<section class="card aibox"><header><div><h3>AIの詳しい分析</h3><p>この画面のデータをAIが読み、分かったこと・理由・打ち手をまとめます。見方を選べます</p></div></header>
-      ${d.ai ? '' : '<p class="note">AIがまだつながっていません。ターミナルで <b>claude auth login</b> を実行し、ログイン後にこの画面を開き直してください。つながる前でも、「分析する」を押すと、Claudeに貼れる依頼文を作れます。</p>'}
+      ${d.ai_note ? `<p class="note">${esc(d.ai_note)}</p>` : ''}
       <div class="row noprint"><div class="chips">${d.views.map(v => `<button class="chip ${v === view ? 'on' : ''}" aria-pressed="${v === view}" data-view="${esc(v)}">${esc(v)}</button>`).join('')}</div><button class="btn main" data-ai="run" ${busy ? 'disabled' : ''}>分析する</button></div>
       ${d.items.map(x => `<details class="ana" ${x === last ? 'open' : ''}><summary>${esc(x.question ? '質問：' + x.question : 'AI分析：' + x.view)} <span class="small">${esc(x.at.slice(5))}</span></summary><div>${analysisBody(x)}${x.status === 'running' ? '' : `<div class="row noprint" style="margin-top:14px">${x.result ? `<button class="btn mini" data-ai="copy" data-id="${x.id}">文章をコピー</button>` : ''}<button class="btn mini" data-ai="del" data-id="${x.id}">削除</button></div>`}</div></details>`).join('')}
       <form class="bar noprint" style="margin:16px 0 0"><label>このデータについて質問する<input type="text" name="q" required placeholder="例：広告で最初に狙うべき語は？その理由も"></label><button class="btn" ${busy ? 'disabled' : ''}>聞く</button></form></section>`;
@@ -285,7 +285,7 @@ function showSites(all) {
   const tags = [...new Set(ss.flatMap(s => s.tags))];
   const hist = ss.filter(s => s.rank.history.length), dates = [...new Set(hist.flatMap(s => s.rank.history.map(h => h.date)))].sort();
   const q = s => s.domain.replace(/^www\./, '');
-  $('#r').innerHTML = bad.map(s => err(`${s.input}：${s.error}`)).join('') + ss.filter(s => s.note).map(s => `<p class="note">${esc(s.domain)}：${esc(s.note)}</p>`).join('') + (ss.length ? `<div class="grid">
+  $('#r').innerHTML = bad.map(s => err(`${s.input}：${s.error}`)).join('') + ss.filter(s => s.note).map(s => `<p class="note">${esc(s.domain)}：${esc(s.note)}</p>`).join('') + '<div id="traffic" class="grid" style="margin-bottom:18px"></div>' + (ss.length ? `<div class="grid">
     ${card('基本の比較', '', tb([['サイト規模の順位', s => s.rank.rank ? `世界 ${num(s.rank.rank)}位` : s.rank.failed ? '取得できず' : '圏外（順位なし）'], ['ページ数', s => pages(s) + (s.sitemap.count ? '' : ` <span class="small">${s.sitemap.failed ? 'サイトマップを読めず' : 'サイトマップなし'}</span>`)], ['直近の更新', s => s.sitemap.updated.length ? `${esc(s.sitemap.updated.at(-1).month.replace('-', '/'))}（${num(s.sitemap.updated.at(-1).count)}ページ）` : '—'],
       ['電話の案内', s => s.tel ? 'あり' : '—'], ['SNS', s => Object.entries(s.social).map(([n, u]) => `<a href="${link(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join('、') || '—'],
       ['出稿中の広告を見る', s => `<a href="https://adstransparency.google.com/?region=JP&domain=${encodeURIComponent(q(s))}" target="_blank" rel="noopener noreferrer">Google</a>　<a href="https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=JP&q=${encodeURIComponent(q(s))}" target="_blank" rel="noopener noreferrer">Meta</a>`]]),
@@ -355,11 +355,17 @@ function showProposal(d) {
   on('#del', async () => { if (confirm('この提案を削除しますか？元に戻せません')) { await api('proposal/delete', {id: d.id}); go('proposals'); } });
 }
 
-async function showLogin() {
+async function showLogin(join) {
   const s = await (await fetch('/api/me')).json(); run++;
   $('#nav').innerHTML = '';
-  main.innerHTML = s.setup && !s.local ? '<p class="empty">最初の管理者を、本体のMacで登録してください</p>' : `<form class="card form login"><h3>${s.setup ? '最初の管理者を登録' : 'ExKey リサーチにログイン'}</h3>${s.setup ? '<label>名前<input type="text" name="name" required></label>' : ''}<label>ID<input type="text" name="login" required autocomplete="username"></label><label>パスワード<input type="password" name="password" required autocomplete="current-password"></label><button class="btn main">${s.setup ? '登録する' : 'ログイン'}</button></form>`;
-  $('form', main)?.addEventListener('submit', async e => { e.preventDefault(); try { await api(s.setup ? 'setup' : 'login', Object.fromEntries(new FormData(e.target))); start(); } catch (x) { toast(x.message); } });
+  if (s.setup && !s.local) { main.innerHTML = '<p class="empty">最初の管理者を、本体のMacで登録してください</p>'; return; }
+  const named = s.setup || join, t = s.setup ? '最初の管理者を登録' : join ? 'ユーザー登録' : 'ExKey リサーチにログイン';
+  main.innerHTML = `<form class="card form login"><h3>${t}</h3>${join ? '<p class="small" style="margin:0">管理者が承認すると使えるようになります。</p>' : ''}${named ? '<label>名前<input type="text" name="name" required autocomplete="name"></label>' : ''}<label>会社のメールアドレス<input type="text" name="login" required autocomplete="username"></label><label>パスワード${named ? '（8文字以上）' : ''}<input type="password" name="password" required ${named ? 'minlength="8"' : ''} autocomplete="${named ? 'new' : 'current'}-password"></label><button class="btn main">${named ? '登録する' : 'ログイン'}</button>${s.setup ? '' : `<button type="button" class="btn" id="swap">${join ? 'ログインに戻る' : 'はじめての方：ユーザー登録'}</button>`}</form>`;
+  $('#swap')?.addEventListener('click', () => showLogin(!join));
+  $('form', main).onsubmit = async e => {
+    e.preventDefault();
+    try { await api(s.setup ? 'setup' : join ? 'signup' : 'login', Object.fromEntries(new FormData(e.target))); if (join) { main.innerHTML = '<p class="empty">登録を受け付けました。管理者が承認するとログインできます</p>'; } else start(); } catch (x) { toast(x.message); }
+  };
 }
 
 async function render() {
@@ -373,6 +379,6 @@ async function render() {
 async function start() {
   try { const s = await api('me'); me = s.user; window.IS_OPEN = s.open; me ? render() : showLogin(); } catch (e) { main.innerHTML = err(e.message); }
 }
+addEventListener('DOMContentLoaded', start);
 addEventListener('hashchange', () => { $('dialog')?.close(); if (me) render(); });
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-start();

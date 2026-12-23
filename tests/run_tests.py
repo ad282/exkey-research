@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """外のサイトにつながずに動く確認。python3 tests/run_tests.py"""
-import json, os, sys, tempfile, threading, time, urllib.error, urllib.request
+import json, os, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["RESEARCH_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
@@ -67,4 +67,69 @@ app.OPEN = True
 ok("公開時はログイン必須", call("/api/home")[0] == 401 and call("/api/proposals")[0] == 401)
 c = call("/api/setup", {"login": "a", "name": "A", "password": "password1"})[2]["Set-Cookie"].split(";")[0]
 ok("ログイン後は使える・二重登録不可", call("/api/history", jar=c)[0] == 200 and call("/api/setup", {"login": "b", "password": "password1"})[0] == 403 and call("/api/login", {"login": "a", "password": "x"})[0] == 401)
+import connect as C
+import requests
+ADM = c
+ok("登録は会社のメールだけ", call("/api/signup", {"login": "x@gmail.com", "name": "X", "password": "password1"})[0] == 400 and call("/api/signup", {"login": "x@exkey.jp.evil.com", "name": "X", "password": "password1"})[0] == 400)
+call("/api/signup", {"login": "M@exkey.jp", "name": "社員", "password": "password1", "role": "admin", "status": "active"})
+M = {"login": "m@exkey.jp", "password": "password1"}
+ok("承認前はログインできない", "承認待ち" in call("/api/login", M)[1]["error"])
+us = call("/api/users", jar=ADM)[1]["items"]
+mid = [u["id"] for u in us if u["login"] == "m@exkey.jp"][0]
+call("/api/user/approve", {"id": mid}, jar=ADM)
+c = call("/api/login", M)[2]["Set-Cookie"].split(";")[0]
+ok("承認後は一般社員として使える", call("/api/me", jar=c)[1]["user"]["role"] == "member" and call("/api/home", jar=c)[0] == 200)
+ok("管理者の操作は社員には不可", all(call("/api/" + x, {"id": mid}, jar=c)[0] == 403 for x in ("user", "user/approve", "user/delete", "dfs", "google/client", "google/start", "google/allowed", "google/disconnect")) and call("/api/users", jar=c)[0] == 403)
+ok("接続情報は画面に返さない", set(call("/api/connections", jar=c)[1]) == {"dfs", "client", "google", "local", "redirect"})
+call("/api/analysis", dict(Q, view="総合"), jar=c)
+a = wait(lambda: call(G, jar=c)[1]["items"][-1])
+ok("個人のAI契約は社員に使い回さない", a["status"] == "error" and "依頼文" in a["error"] and a["prompt"] and call(G, jar=c)[1]["ai_note"] and not call(G, jar=ADM)[1]["ai_note"])
+
+class R:
+    def __init__(self, d, code=200): self.d, self.status_code, self.text, self.content = d, code, json.dumps(d), b"x"
+    def json(self): return self.d
+hits = []
+def post(url, json=None, **k):
+    hits.append(url)
+    if "dataforseo" in url:
+        t = json[0]["target"]
+        return R({"tasks": [{"status_code": 20000, "result": [{"items": [] if t == "none.jp" else [{"metrics": {"organic": {"etv": 1234.5, "count": 88}, "paid": {"etv": 0, "count": 0, "estimated_paid_traffic_cost": 0}}}]}]}]})
+    if "oauth2" in url: return R({"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": " ".join(C.SCOPES)})
+    v = lambda *n: [{"value": str(x)} for x in n]
+    row = lambda name, *n: {"dimensionValues": v(name), "metricValues": v(*n)}
+    if "batchRun" in url: return R({"reports": [{"rows": [{"metricValues": v(120, 100, 6)}]}, {"rows": [{"metricValues": v(100, 90, 5)}]}, {"rows": [row("20261201", 60, 50, 3), row("20261202", 60, 50, 3)]}, {"rows": [row("Organic Search", 80, 70, 4), row("Paid Social", 40, 30, 2)]}, {"rows": [row("google / cpc", 30, 20, 1)]}]})
+    if "runReport" in url: return R({"rows": [row("/", 90, 80, 5)]})
+    dim = json["dimensions"]
+    return R({"rows": [{"keys": ["2026-12-01" if dim == ["date"] else "見本の語"] if dim else None, "clicks": 10, "impressions": 200, "ctr": .05, "position": 4.26}]})
+def get(url, **k):
+    if "accountSummaries" in url: return R({"accountSummaries": [{"displayName": "A社", "propertySummaries": [{"property": "properties/1", "displayName": "見せる"}, {"property": "properties/2", "displayName": "見せない"}]}]})
+    return R({"siteEntry": [{"siteUrl": "sc-domain:a.jp", "permissionLevel": "siteOwner"}, {"siteUrl": "https://b.jp/", "permissionLevel": "siteOwner"}]})
+C.requests = type("Rq", (), {"post": staticmethod(post), "get": staticmethod(get), "RequestException": requests.RequestException})
+T = "/api/traffic?urls=www.a.jp,none.jp"
+ok("未接続なら推定を取らない", call("/api/traffic/fetch", {"urls": "a.jp"}, jar=c)[0] == 400 and not hits)
+call("/api/dfs", {"login": "l", "password": "p"}, jar=ADM)
+call("/api/traffic/fetch", {"urls": "www.a.jp,none.jp"}, jar=c); call("/api/traffic/fetch", {"urls": "a.jp"}, jar=c)
+t = call(T, jar=c)[1]["items"]
+ok("流入の推定（0とデータなしを区別・二重課金なし）", t[0]["auto"]["organic"] == 1234 and t[0]["auto"]["paid"] == 0 and t[1]["auto"]["organic"] is None and len(hits) == 2)
+ok("手元の数字は出所が必須", call("/api/traffic/manual", {"domain": "a.jp", "month": "2026-12", "meta": "50"}, jar=c)[0] == 400 and call("/api/traffic/manual", {"domain": "a.jp", "source": "共有資料", "month": "2026-12", "meta": "1,500"}, jar=c)[0] == 200 and call(T, jar=c)[1]["items"][0]["manual"]["meta"] == 1500)
+ok("AIの材料に出所つきで入る", "実測ではない" in json.dumps(C.traffic_material("a.jp"), ensure_ascii=False) and C.traffic_material("x.jp") == "未取得")
+ok("違うJSONは断る", call("/api/google/client", {"json": "{}"}, jar=ADM)[0] == 400)
+call("/api/google/client", {"json": json.dumps({"web": {"client_id": "1.apps.googleusercontent.com", "client_secret": "s"}})}, jar=ADM)
+u = call("/api/google/start", {}, jar=ADM)[1]["url"]
+st = urllib.parse.parse_qs(urllib.parse.urlparse(u).query)["state"][0]
+ok("Google接続（権限は読み取りだけ・偽の戻りは拒否）", raises(lambda: C.callback("x", "bad"), "途中で") and all(x.endswith("readonly") for x in C.SCOPES) and (C.callback("x", st) or C.get("google_token")["refresh"] == "r") and raises(lambda: C.callback("x", st), "途中で"))
+call("/api/google/allowed", {"ga": ["1"], "gsc": ["sc-domain:a.jp"]}, jar=ADM)
+ok("社員には許可したサイトだけ", [x["id"] for x in call("/api/google/props", jar=c)[1]["ga"]] == ["1"] and len(call("/api/google/props", jar=ADM)[1]["ga"]) == 2)
+ok("許可外のサイトは数字もAI分析も不可", call("/api/own?ga=2&days=28", jar=c)[0] == 400 and call("/api/analyses?kind=own&ga=2&days=28", jar=c)[0] == 400 and call("/api/analysis", {"kind": "own", "gsc": "https://b.jp/"}, jar=c)[0] == 400)
+o = call("/api/own?ga=1&gsc=sc-domain:a.jp&days=28", jar=c)[1]
+ok("GA4・サーチコンソールの数字", o["ga"]["total"] == [120, 100, 6] and o["ga"]["daily"][0]["name"] == "2026-12-01" and o["ga"]["channels"][1]["v"][0] == 40 and o["gsc"]["total"]["clicks"] == 10 and o["gsc"]["queries"][0]["pos"] == 4.3)
+O = {"kind": "own", "ga": "1", "gsc": "sc-domain:a.jp", "days": "28"}
+call("/api/analysis", O, jar=ADM)
+ok("自社サイトのAI分析", wait(lambda: call("/api/analyses?" + urllib.parse.urlencode(O), jar=ADM)[1]["items"][-1])["status"] == "done")
+call("/api/user/delete", {"id": mid}, jar=ADM)
+ok("削除した人はすぐ使えなくなる", call("/api/home", jar=c)[0] == 401)
+for _ in range(8): call("/api/login", {"login": "a", "password": "bad"})
+ok("続けて間違えると止まる", "10分" in call("/api/login", {"login": "a", "password": "password1"})[1]["error"])
 print(f"\nすべて通りました（{n}件）")
+if "--serve" in sys.argv:  # 見本データで画面を確認する（ID a / パスワード password1）
+    auth._fails.clear(); auth.signup("shinjin@exkey.jp", "見本 新人", "password1"); print(B, flush=True); time.sleep(1800)
